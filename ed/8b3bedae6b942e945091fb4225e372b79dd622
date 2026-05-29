@@ -1,0 +1,21 @@
+docs/features/feature-03-upload-api.md
+  ai_agent 1-124
+README.md
+  ai_agent 1-347
+samples/README.md
+  ai_agent 1-16
+docs/features/feature-05-frontend-ui.md
+  ai_agent 1-118
+package-lock.json
+  ai_agent 1-8382
+docs/loom-script.md
+  ai_agent 1-155
+docs/features/feature-04-validation-worker.md
+  ai_agent 1-157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "ed8b3bedae6b942e945091fb4225e372b79dd622",
+  "prompts": {}
+}
