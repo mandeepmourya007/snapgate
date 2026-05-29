@@ -1,0 +1,43 @@
+apps/web/src/lib/client-validate.ts
+  ai_agent 1-22
+apps/web/src/api/client.ts
+  ai_agent 1-6
+apps/web/src/index.css
+  ai_agent 1-9
+apps/web/src/main.tsx
+  ai_agent 1-10
+apps/web/index.html
+  ai_agent 1-13
+apps/web/src/hooks/use-images.ts
+  ai_agent 1-39
+apps/web/vite.config.ts
+  ai_agent 1-22
+apps/web/postcss.config.js
+  ai_agent 1-6
+apps/web/src/components/ImageCard.tsx
+  ai_agent 1-143
+apps/web/tailwind.config.js
+  ai_agent 1-29
+apps/web/src/App.tsx
+  ai_agent 1-209
+apps/web/src/components/Dropzone.tsx
+  ai_agent 1-116
+apps/web/src/components/ProgressBar.tsx
+  ai_agent 1-34
+apps/web/src/hooks/use-upload.ts
+  ai_agent 1-68
+apps/web/src/components/Toast.tsx
+  ai_agent 1-27
+apps/web/src/api/images.ts
+  ai_agent 1-33
+apps/web/package.json
+  ai_agent 1-29
+apps/web/tsconfig.json
+  ai_agent 1-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "f34c3464135a244c689e16e5664e02c9fa4a3a3c",
+  "prompts": {}
+}
