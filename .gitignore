@@ -1,0 +1,19 @@
+node_modules/
+dist/
+.next/
+.turbo/
+*.tsbuildinfo
+.env
+.env.local
+.env.*.local
+*.log
+.DS_Store
+coverage/
+test_photo/
+samples/*.jpg
+samples/*.jpeg
+samples/*.png
+samples/*.heic
+
+# Local test photos — not committed
+test_photo/
