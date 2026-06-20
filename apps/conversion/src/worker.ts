@@ -21,6 +21,7 @@ const env = z.object({
   S3_BUCKET_NAME: z.string().min(1),
   S3_REGION: z.string().default('us-east-1'),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).default(Math.max(1, os.cpus().length - 1)),
+  STAGE_DELAY_MS: z.coerce.number().int().min(0).default(1500),
 }).parse(process.env)
 
 // ── S3 client ────────────────────────────────────────────────────────────────
@@ -62,6 +63,7 @@ async function processJob(imageId: string) {
   }
 
   await prisma.image.update({ where: { id: imageId }, data: { processingStatus: 'CONVERTING' } })
+  if (env.STAGE_DELAY_MS > 0) await new Promise((r) => setTimeout(r, env.STAGE_DELAY_MS))
 
   // Prefer the HEIC-converted JPEG if it exists; else use the original
   const sourceKey = image.s3KeyConverted ?? image.s3KeyOriginal

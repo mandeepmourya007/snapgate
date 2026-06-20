@@ -21,6 +21,7 @@ const env = z.object({
   S3_BUCKET_NAME: z.string().min(1),
   S3_REGION: z.string().default('us-east-1'),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).default(Math.max(1, os.cpus().length - 1)),
+  STAGE_DELAY_MS: z.coerce.number().int().min(0).default(1500),
 }).parse(process.env)
 
 // ── S3 client ────────────────────────────────────────────────────────────────
@@ -66,6 +67,7 @@ async function processJob(imageId: string) {
   }
 
   await prisma.image.update({ where: { id: imageId }, data: { processingStatus: 'COMPRESSING' } })
+  if (env.STAGE_DELAY_MS > 0) await new Promise((r) => setTimeout(r, env.STAGE_DELAY_MS))
 
   // Fetch the canonical master JPEG produced by the conversion worker
   const s3Obj = await s3.send(new GetObjectCommand({ Bucket: env.S3_BUCKET_NAME, Key: image.s3KeyMaster }))
