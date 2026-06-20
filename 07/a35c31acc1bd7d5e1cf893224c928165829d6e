@@ -1,0 +1,23 @@
+apps/web/src/components/ImageCard.tsx
+  s_c2af2b91add041::t_7ec23dd0cb3b0e 3,56-66
+  s_c2af2b91add041::t_ffdd055dd780fa 155,161-186
+  s_c2af2b91add041::t_0bccee4a8e28ea 5,54,90-97,99-103,106,108,211-220,222
+  s_c2af2b91add041::t_093fc033c0a824 29-44
+  s_c2af2b91add041::t_15795f964185e1 104-105,107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.9",
+  "base_commit_sha": "07a35c31acc1bd7d5e1cf893224c928165829d6e",
+  "prompts": {},
+  "sessions": {
+    "s_c2af2b91add041": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "2fc3c82b-1866-4cb4-8569-1a3cc79b9e07",
+        "model": "Claude Sonnet 4.6 Thinking"
+      },
+      "human_author": "Mandeep Mourya <mandeepmourya007@gmail.com>"
+    }
+  }
+}
