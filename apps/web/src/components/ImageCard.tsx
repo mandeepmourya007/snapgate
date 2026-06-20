@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
 import type { ImageDto, ValidationRule } from '@snapgate/shared'
+import { IMAGE_STATUS, PROCESSING_STATUS } from '@snapgate/shared'
 import { getPresignedUrl, deleteImage } from '../api/images'
+import { VariantsModal } from './VariantsModal'
 
 // Short label shown below the card (Aragon style)
 const SHORT_LABEL: Record<ValidationRule, string> = {
@@ -24,6 +26,22 @@ const TOOLTIP: Record<ValidationRule, string> = {
   ANALYSIS_ERROR: 'We could not analyse this image. Please try a different photo.',
 }
 
+const ACTIVE_PIPELINE: Set<string> = new Set([
+  PROCESSING_STATUS.QUEUED,
+  PROCESSING_STATUS.CONVERTING,
+  PROCESSING_STATUS.COMPRESSING,
+  PROCESSING_STATUS.GENERATING_VARIANTS,
+])
+
+const PIPELINE_LABEL: Record<string, string> = {
+  [PROCESSING_STATUS.QUEUED]: 'Queued…',
+  [PROCESSING_STATUS.CONVERTING]: 'Converting…',
+  [PROCESSING_STATUS.COMPRESSING]: 'Compressing…',
+  [PROCESSING_STATUS.GENERATING_VARIANTS]: 'Generating variants…',
+  [PROCESSING_STATUS.COMPLETE]: 'Variants ready',
+  [PROCESSING_STATUS.FAILED]: 'Processing failed',
+}
+
 interface ImageCardProps {
   image: ImageDto
   onDeleted: () => void
@@ -33,10 +51,19 @@ export function ImageCard({ image, onDeleted }: ImageCardProps) {
   const [thumbUrl, setThumbUrl] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [tooltip, setTooltip] = useState(false)
+  const [showVariants, setShowVariants] = useState(false)
 
-  const isTerminal = image.status === 'ACCEPTED' || image.status === 'REJECTED' || image.status === 'NEEDS_REVIEW'
-  const isProcessing = image.status === 'PENDING' || image.status === 'PROCESSING'
-  const isRejected = image.status === 'REJECTED' || image.status === 'NEEDS_REVIEW'
+  const isTerminal = (
+    image.status === IMAGE_STATUS.ACCEPTED ||
+    image.status === IMAGE_STATUS.REJECTED ||
+    image.status === IMAGE_STATUS.NEEDS_REVIEW
+  )
+  const isProcessing = image.status === IMAGE_STATUS.PENDING || image.status === IMAGE_STATUS.PROCESSING
+  const isRejected = image.status === IMAGE_STATUS.REJECTED || image.status === IMAGE_STATUS.NEEDS_REVIEW
+
+  const isPipelineActive = image.status === IMAGE_STATUS.ACCEPTED && image.processingStatus !== null && ACTIVE_PIPELINE.has(image.processingStatus)
+  const isPipelineComplete = image.status === IMAGE_STATUS.ACCEPTED && image.processingStatus === PROCESSING_STATUS.COMPLETE
+  const isPipelineFailed = image.status === IMAGE_STATUS.ACCEPTED && image.processingStatus === PROCESSING_STATUS.FAILED
 
   const primaryReason = image.rejectionReasons?.[0]
   const shortLabel = primaryReason ? SHORT_LABEL[primaryReason.rule] ?? primaryReason.rule : null
@@ -60,9 +87,25 @@ export function ImageCard({ image, onDeleted }: ImageCardProps) {
   }
 
   return (
+    <>
+    {showVariants && (
+      <VariantsModal
+        imageId={image.id}
+        imageName={image.originalName}
+        onClose={() => setShowVariants(false)}
+      />
+    )}
     <div className="flex flex-col gap-1.5 animate-slide-up">
-      {/* Square card */}
-      <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-gray-100">
+      {/* Square card — click to view variants if pipeline complete */}
+      <div
+        className={`relative aspect-square w-full overflow-hidden rounded-xl bg-gray-100 ${
+          isPipelineComplete ? 'cursor-pointer' : ''
+        }`}
+        role={isPipelineComplete ? 'button' : undefined}
+        tabIndex={isPipelineComplete ? 0 : undefined}
+        onClick={() => isPipelineComplete && setShowVariants(true)}
+        onKeyDown={(e) => { if (isPipelineComplete && (e.key === 'Enter' || e.key === ' ')) setShowVariants(true) }}
+      >
         {/* Thumbnail */}
         {thumbUrl ? (
           <img
@@ -109,9 +152,36 @@ export function ImageCard({ image, onDeleted }: ImageCardProps) {
         )}
 
         {/* HEIC converted badge */}
-        {image.s3KeyConverted && isTerminal && (
+        {image.s3KeyConverted && isTerminal && !isPipelineActive && (
           <span className="absolute left-2 bottom-2 rounded-md bg-black/60 text-white text-[10px] px-1.5 py-0.5">
             HEIC→JPEG
+          </span>
+        )}
+
+        {/* Pipeline status overlay — active stages */}
+        {isPipelineActive && image.processingStatus && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/40 rounded-xl">
+            <svg className="h-6 w-6 animate-spin text-white mb-1.5" viewBox="0 0 24 24" fill="none">
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+            </svg>
+            <span className="text-white text-[10px] font-semibold text-center px-2">
+              {PIPELINE_LABEL[image.processingStatus]}
+            </span>
+          </div>
+        )}
+
+        {/* Pipeline complete badge */}
+        {isPipelineComplete && (
+          <span className="absolute left-2 bottom-2 rounded-md bg-green-600/90 text-white text-[10px] px-1.5 py-0.5 font-medium">
+            ✓ Variants ready
+          </span>
+        )}
+
+        {/* Pipeline failed badge */}
+        {isPipelineFailed && (
+          <span className="absolute left-2 bottom-2 rounded-md bg-red-600/90 text-white text-[10px] px-1.5 py-0.5 font-medium">
+            ⚠ Processing failed
           </span>
         )}
 
@@ -138,6 +208,17 @@ export function ImageCard({ image, onDeleted }: ImageCardProps) {
           {shortLabel}
         </button>
       )}
+
+      {/* Variants click hint on complete cards */}
+      {isPipelineComplete && (
+        <button
+          className="text-center text-[10px] text-blue-500 hover:text-blue-700 transition-colors leading-tight"
+          onClick={() => setShowVariants(true)}
+        >
+          View 3 variants ↗
+        </button>
+      )}
     </div>
+    </>
   )
 }
