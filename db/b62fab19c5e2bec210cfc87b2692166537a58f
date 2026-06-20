@@ -1,0 +1,21 @@
+.gitignore
+  s_c2af2b91add041::t_a453b5fb25aa28 20-23
+apps/api/package.json
+  s_c2af2b91add041::t_b0fc6b7b166223 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.9",
+  "base_commit_sha": "dbb62fab19c5e2bec210cfc87b2692166537a58f",
+  "prompts": {},
+  "sessions": {
+    "s_c2af2b91add041": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "2fc3c82b-1866-4cb4-8569-1a3cc79b9e07",
+        "model": "Claude Sonnet 4.6 Thinking"
+      },
+      "human_author": "Mandeep Mourya <mandeepmourya007@gmail.com>"
+    }
+  }
+}
