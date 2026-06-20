@@ -15,24 +15,64 @@ enum ImageStatus {
   NEEDS_REVIEW
 }
 
+enum ProcessingStatus {
+  QUEUED
+  CONVERTING
+  COMPRESSING
+  GENERATING_VARIANTS
+  COMPLETE
+  FAILED
+}
+
+enum VariantType {
+  THUMBNAIL
+  WEB
+  FULL
+}
+
 model Image {
-  id               String      @id @default(uuid())
+  id               String           @id @default(uuid())
   originalName     String
-  mimeType         String      // magic-byte detected, not client-claimed
+  mimeType         String           // magic-byte detected, not client-claimed
   sizeBytes        Int
   width            Int?
   height           Int?
   s3KeyOriginal    String
-  s3KeyConverted   String?     // populated when HEIC is converted to JPEG
+  s3KeyConverted   String?          // populated when HEIC is converted to JPEG
   convertedMime    String?
-  dhash            String?     // 16-char hex dHash (difference hash, 64-bit)
+  dhash            String?          // 16-char hex dHash (difference hash, 64-bit)
   faceCount        Int?
-  blurScore        Float?      // variance-of-Laplacian; stored for debugging
-  status           ImageStatus @default(PENDING)
-  rejectionReasons Json?       // RejectionReason[] — see shared types
-  createdAt        DateTime    @default(now())
-  updatedAt        DateTime    @updatedAt
+  blurScore        Float?           // variance-of-Laplacian; stored for debugging
+  status           ImageStatus      @default(PENDING)
+  rejectionReasons Json?            // RejectionReason[] — see shared types
+  // Pipeline processing fields — populated after image is ACCEPTED
+  processingStatus ProcessingStatus?
+  processingError  String?          // set when processingStatus = FAILED
+  s3KeyMaster      String?          // masters/<id>.jpg — EXIF-stripped canonical JPEG
+  s3KeyCompressed  String?          // compressed/<id>.jpg — q85 production JPEG
+  compressionRatio Float?           // masterSize / compressedSize; set by compression worker
+  variants         ImageVariant[]
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
   @@index([status])
   @@index([createdAt])
+  @@index([processingStatus])
+}
+
+model ImageVariant {
+  id               String      @id @default(uuid())
+  imageId          String
+  image            Image       @relation(fields: [imageId], references: [id], onDelete: Cascade)
+  variantType      VariantType
+  s3Key            String
+  format           String      // "image/jpeg"
+  width            Int
+  height           Int
+  sizeBytes        Int
+  compressionRatio Float       // compressedSize / variantSize
+  createdAt        DateTime    @default(now())
+
+  @@unique([imageId, variantType])
+  @@index([imageId])
 }
