@@ -1,0 +1,23 @@
+{
+  "name": "@snapgate/conversion",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "worker": "tsx src/worker.ts",
+    "worker:watch": "tsx watch src/worker.ts",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.600.0",
+    "@snapgate/db": "*",
+    "bullmq": "^5.8.0",
+    "dotenv": "^17.4.2",
+    "sharp": "^0.33.4",
+    "zod": "^3.22.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "tsx": "^4.15.0",
+    "typescript": "*"
+  }
+}
