@@ -1,14 +1,14 @@
 # SnapGate — AI Photo Quality Gate
 
-> A full-stack image ingestion pipeline that validates selfies before they enter an AI headshot generation system. Built as a take-home showcase for Aragon AI.
+> A full-stack image ingestion and media processing pipeline that validates selfies and generates optimised image variants before they enter an AI headshot generation system. Built as a take-home showcase for Aragon AI.
 
 ---
 
 ## What it does
 
-Users upload JPEG / PNG / HEIC photos. Every image is immediately accepted into a queue, processed asynchronously by a validation worker, and sorted into **Accepted** or **Rejected** with human-readable reasons — the same quality gate that would sit in front of an AI headshot generator.
+Users upload JPEG / PNG / HEIC photos. Every image is immediately accepted into a queue and processed asynchronously through a **two-phase pipeline**:
 
-**6 validation rules** (run cheap → expensive):
+**Phase 1 — Validation** (6 rules, cheap → expensive):
 
 | # | Rule | Rejection message example |
 |---|---|---|
@@ -19,6 +19,16 @@ Users upload JPEG / PNG / HEIC photos. Every image is immediately accepted into 
 | 5 | **Face too small** | `Face too small — fills ~2% of image, minimum is 3%` |
 | 6 | **Multiple / no faces** | `Multiple faces detected (3 faces found)` / `No face detected in the image` |
 
+**Phase 2 — Media Processing Pipeline** (ACCEPTED images only):
+
+| Stage | Worker | What it does |
+|---|---|---|
+| `QUEUED` | — | Enqueued for conversion after validation |
+| `CONVERTING` | `apps/conversion` | Strip EXIF, convert to sRGB, re-encode at q92 → canonical master JPEG |
+| `COMPRESSING` | `apps/compression` | mozjpeg q85 compression → significant file size reduction |
+| `GENERATING_VARIANTS` | `apps/variants` | Generate THUMBNAIL (150×150), WEB (≤800px), FULL (original resolution) |
+| `COMPLETE` | — | All 3 variants stored in S3 with presigned URLs available |
+
 ---
 
 ## Architecture
@@ -26,37 +36,59 @@ Users upload JPEG / PNG / HEIC photos. Every image is immediately accepted into 
 ```
 Browser (Vite + React)
   │  POST /api/v1/images (multipart)
-  │  GET  /api/v1/images (polls every 1.5s)
+  │  GET  /api/v1/images          (polls every 1.5s)
+  │  GET  /api/v1/images/:id/variants
   ▼
-Express API  ──────────────────────────────────┐
-  │  magic-byte check (file-type)              │
-  │  stream → MinIO (S3-compatible)            │
-  │  insert PENDING row → Postgres             │
-  │  enqueue job → BullMQ / Redis              │
-  └──► 202 Accepted { id }                     │
-                                               │
-BullMQ Worker (separate process)               │
-  │  fetch original buffer from MinIO          │
-  │  HEIC → JPEG (heic-convert / pure WASM)    │
-  │  run 6 rules (each isolated try/catch)     │
-  │  update row → ACCEPTED / REJECTED          │
-  └──► frontend polls and renders result       │
-                                               │
-Infrastructure (Docker)                        │
-  postgres:14  redis:7  minio/minio ◄──────────┘
+Express API
+  │  magic-byte check (file-type)
+  │  stream → MinIO  originals/<uuid>.ext
+  │  insert PENDING row → Postgres
+  │  enqueue → image-validation (BullMQ)
+  └──► 202 Accepted { id }
+
+Validation Worker  (apps/api — npm run worker)
+  │  HEIC → JPEG (heic-convert, pure WASM)
+  │  6 rules (each isolated try/catch)
+  │  ACCEPTED → processingStatus=QUEUED
+  │  enqueue → image-conversion
+  └──► REJECTED / NEEDS_REVIEW → done
+
+Conversion Worker  (apps/conversion — npm run worker)
+  │  fetch original (or HEIC-converted) from MinIO
+  │  toColorspace('srgb') + jpeg q92 → masters/<uuid>.jpg
+  │  processingStatus=COMPRESSING
+  └──► enqueue → image-compression
+
+Compression Worker  (apps/compression — npm run worker)
+  │  fetch master JPEG from MinIO
+  │  mozjpeg q85 → compressed/<uuid>.jpg
+  │  processingStatus=GENERATING_VARIANTS
+  └──► enqueue → image-variants
+
+Variants Worker  (apps/variants — npm run worker)
+  │  fetch compressed JPEG from MinIO
+  │  generate THUMBNAIL / WEB / FULL via sharp
+  │  upload → variants/<uuid>/thumbnail.jpg etc.
+  │  upsert ImageVariant rows (idempotent)
+  └──► processingStatus=COMPLETE
+
+Infrastructure (Docker)
+  postgres:14  ·  redis:7  ·  minio/minio
 ```
 
 ### Key architectural decisions
 
 | Decision | Rationale |
 |---|---|
-| **BullMQ + Redis async queue** | Upload returns `202` instantly. Worker scales horizontally (just add more workers pointing at the same Redis queue). This mirrors the real bulk-upload pattern for AI headshot pipelines. |
-| **MinIO (S3-compatible)** | Zero cloud account needed; real `@aws-sdk/client-s3` code — swap `S3_ENDPOINT` for production S3. Private bucket + presigned GET URLs (300s expiry) for secure serving. |
-| **`heic-convert` (pure WASM)** | sharp's prebuilts don't decode HEIC on macOS arm64 (libheif LGPL licensing). `heic-convert` is pure JS/WASM, installs clean on Node 22 / Apple Silicon. |
-| **`@vladmandic/face-api` + WASM tfjs** | `@tensorflow/tfjs-node` has no prebuilt for Node 22 and breaks node-gyp on arm64. The `face-api.node-wasm.js` entry uses `@tensorflow/tfjs-backend-wasm` — no native compilation, works everywhere. |
-| **`file-type` magic-byte check** | Validates the actual buffer bytes, not the client-provided Content-Type or file extension. Defence-in-depth: checked at upload time AND again in the worker after HEIC conversion. |
-| **Polling (1.5s) over WebSockets** | Bulletproof for demos; no risk of a dropped socket connection mid-recording. Documented as the production upgrade path. |
-| **Adapted subset of travel project conventions** | Canonical `{ success, data, pagination }` / `{ success, error }` envelope, Zod-validated env (fail-fast), typed `AppError` hierarchy, `asyncHandler`, `validate()` middleware, controller→service layering, `/api/v1` versioning. Repository layer and DI container deliberately dropped — boilerplate competes with feature time in a 2h challenge. |
+| **4 BullMQ queues, 4 workers** | Each stage is independently scalable and restartable. A failed compression job doesn't block validation. Retry + exponential back-off on every queue. |
+| **`@snapgate/db` shared Prisma package** | Single source of truth for schema and generated client. All workers import `prisma` from `packages/db` — no schema drift between services. |
+| **Job idempotency via `jobId`** | Every job uses `jobId = "<stage>-<imageId>"`. Re-running or retrying a job is safe — BullMQ deduplicates by `jobId`. |
+| **`processingStatus` state machine** | DB column tracks exact pipeline stage (`QUEUED → CONVERTING → COMPRESSING → GENERATING_VARIANTS → COMPLETE / FAILED`). Frontend polls and shows real-time stage labels. |
+| **MinIO (S3-compatible)** | Zero cloud account needed; real `@aws-sdk/client-s3` code — swap `S3_ENDPOINT` for production S3. Private bucket + presigned GET URLs (300s expiry). |
+| **`heic-convert` (pure WASM)** | sharp's prebuilts don't decode HEIC on macOS arm64. `heic-convert` is pure JS/WASM, installs clean on Node 22 / Apple Silicon. |
+| **`@vladmandic/face-api` + WASM tfjs** | `@tensorflow/tfjs-node` has no prebuilt for Node 22 on arm64. The WASM backend requires no native compilation. |
+| **`file-type` magic-byte check** | Validates actual buffer bytes, not client Content-Type. Defence-in-depth at upload and worker boundaries. |
+| **Polling (1.5s) over WebSockets** | Bulletproof for demos; no dropped sockets. Documented as the production upgrade path. |
 
 ---
 
@@ -65,13 +97,52 @@ Infrastructure (Docker)                        │
 ```
 snapgate/
   apps/
-    api/          Express + Prisma + BullMQ worker
+    api/          Express + Prisma + validation BullMQ worker
+    conversion/   BullMQ worker — EXIF strip, sRGB, q92 master JPEG
+    compression/  BullMQ worker — mozjpeg q85 compression
+    variants/     BullMQ worker — THUMBNAIL / WEB / FULL variant generation
     web/          Vite + React + Tailwind
   packages/
-    shared/       Zod schemas, TypeScript types, constants (shared by both apps)
-  docker-compose.yml    postgres:14 · redis:7 · minio
-  samples/              curated QA images (one per validation rule)
+    db/           Shared Prisma schema + generated client (@snapgate/db)
+    shared/       Zod schemas, TypeScript types, constants (@snapgate/shared)
+  scripts/
+    download-fixtures.ts   Download 50 portrait fixtures from randomuser.me
+    load-test.ts           Concurrent upload + end-to-end latency report
+  docker-compose.yml       postgres:14 · redis:7 · minio
+  samples/                 Curated QA images (one per validation rule)
+  samples/fixtures/        Load test portrait downloads (gitignored)
 ```
+
+---
+
+## DB schema
+
+### `Image` model (extended)
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | UUID | Primary key |
+| `status` | `ImageStatus` | `PENDING \| PROCESSING \| ACCEPTED \| REJECTED \| NEEDS_REVIEW` |
+| `processingStatus` | `ProcessingStatus?` | `QUEUED \| CONVERTING \| COMPRESSING \| GENERATING_VARIANTS \| COMPLETE \| FAILED` |
+| `processingError` | `String?` | Last worker error message (if FAILED) |
+| `s3KeyOriginal` | `String` | `originals/<uuid>.ext` |
+| `s3KeyConverted` | `String?` | `converted/<uuid>.jpg` (HEIC source only) |
+| `s3KeyMaster` | `String?` | `masters/<uuid>.jpg` (q92 canonical) |
+| `s3KeyCompressed` | `String?` | `compressed/<uuid>.jpg` (mozjpeg q85) |
+| `compressionRatio` | `Float?` | master size / compressed size |
+
+### `ImageVariant` model (new)
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | UUID | Primary key |
+| `imageId` | UUID | FK → Image (cascade delete) |
+| `variantType` | `VariantType` | `THUMBNAIL \| WEB \| FULL` |
+| `s3Key` | `String` | `variants/<uuid>/<type>.jpg` |
+| `format` | `String` | `image/jpeg` |
+| `width` / `height` | `Int` | Pixel dimensions |
+| `sizeBytes` | `Int` | File size |
+| `compressionRatio` | `Float` | compressed / variant size |
 
 ---
 
@@ -79,7 +150,7 @@ snapgate/
 
 ### Prerequisites
 - Node.js v20+ (tested on v22.18.0)
-- Docker Desktop running
+- Docker Desktop (or Colima) running
 
 ---
 
@@ -91,18 +162,23 @@ npm install
 
 ---
 
-### Step 2 — Environment file *(one time)*
+### Step 2 — Environment files *(one time)*
 ```bash
-cd apps/api
-cp .env.example .env
+# API (required)
+cd apps/api && cp .env.example .env
+
+# Pipeline workers — same values as the API
+cp apps/api/.env apps/conversion/.env
+cp apps/api/.env apps/compression/.env
+cp apps/api/.env apps/variants/.env
 ```
 
 The `.env` is pre-filled with Docker defaults — **no changes needed** for local dev:
 
 | Variable | Value | Purpose |
 |---|---|---|
-| `DATABASE_URL` | `postgresql://snapgate:snapgate_dev@localhost:5433/snapgate` | Docker Postgres (port **5433** — avoids conflict with any local Postgres on 5432) |
-| `REDIS_URL` | `redis://:redis_dev@localhost:6380` | Docker Redis (port **6380** — avoids conflict with local Redis on 6379) |
+| `DATABASE_URL` | `postgresql://snapgate:snapgate_dev@localhost:5433/snapgate` | Docker Postgres (port **5433**) |
+| `REDIS_URL` | `redis://:redis_dev@localhost:6380` | Docker Redis (port **6380**) |
 | `S3_ENDPOINT` | `http://localhost:9000` | Docker MinIO S3 API |
 | `S3_ACCESS_KEY_ID` | `snapgate_minio` | MinIO root user |
 | `S3_SECRET_ACCESS_KEY` | `snapgate_minio_dev` | MinIO root password |
@@ -116,6 +192,7 @@ The `.env` is pre-filled with Docker defaults — **no changes needed** for loca
 | `BLUR_THRESHOLD` | `80` | Variance-of-Laplacian; below = blurry |
 | `SIMILARITY_HAMMING_THRESHOLD` | `8` | dHash distance; at/below = too similar |
 | `FACE_MIN_AREA_RATIO` | `0.03` | Face box must fill ≥ 3% of image area |
+| `WORKER_CONCURRENCY` | auto (CPUs−1) | Pipeline worker concurrency (conversion/compression/variants) |
 
 ---
 
@@ -123,10 +200,6 @@ The `.env` is pre-filled with Docker defaults — **no changes needed** for loca
 ```bash
 # from snapgate/ root — starts Postgres, Redis, MinIO
 docker compose up -d
-```
-
-First run pulls Docker images (~30s). Verify everything is healthy:
-```bash
 docker compose ps
 # All three containers should show (healthy)
 ```
@@ -137,20 +210,16 @@ docker compose ps
 ```bash
 cd apps/api
 npm run db:migrate
-# Output: "Your database is now in sync with your schema."
+# "Your database is now in sync with your schema."
 ```
 
 ---
 
 ### Step 5 — Start the API  *(Terminal 1)*
 ```bash
-cd apps/api
-npm run dev
+cd apps/api && npm run dev
 # → API running on http://localhost:4000
-# → MinIO bucket "snapgate-images" auto-created on first start
 ```
-
-Verify:
 ```bash
 curl http://localhost:4000/health
 # {"ok":true}
@@ -160,21 +229,37 @@ curl http://localhost:4000/health
 
 ### Step 6 — Start the validation worker  *(Terminal 2)*
 ```bash
-cd apps/api
-npm run worker
-# Loads TinyFaceDetector model (~8s), then prints:
+cd apps/api && npm run worker
 # [worker] face model ready
 # [worker] snapgate validation worker running
 ```
 
-> ⚠️ The worker **must be running** for images to be validated. Without it, uploads stay in `PENDING` status.
+> ⚠️ Without this worker, uploads stay `PENDING` indefinitely.
 
 ---
 
-### Step 7 — Start the frontend  *(Terminal 3)*
+### Step 7 — Start the pipeline workers  *(Terminals 3, 4, 5)*
 ```bash
-cd apps/web
-npm run dev
+# Terminal 3
+cd apps/conversion && npm run worker
+# [conversion] worker running (concurrency=N)
+
+# Terminal 4
+cd apps/compression && npm run worker
+# [compression] worker running (concurrency=N)
+
+# Terminal 5
+cd apps/variants && npm run worker
+# [variants] worker running (concurrency=N)
+```
+
+> ⚠️ Without these workers, ACCEPTED images stay at `processingStatus=QUEUED` and no variants are generated.
+
+---
+
+### Step 8 — Start the frontend  *(Terminal 6)*
+```bash
+cd apps/web && npm run dev
 # → UI on http://localhost:5173
 ```
 
@@ -182,21 +267,23 @@ npm run dev
 
 ### ✅ All services running
 
-| Service | URL |
+| Service | URL / Command |
 |---|---|
 | **Frontend UI** | http://localhost:5173 |
 | **API** | http://localhost:4000 |
 | **API Health** | http://localhost:4000/health |
-| **MinIO Console** | http://localhost:9001 (user: `snapgate_minio` / pass: `snapgate_minio_dev`) |
+| **MinIO Console** | http://localhost:9001 (`snapgate_minio` / `snapgate_minio_dev`) |
+| **Validation worker** | `cd apps/api && npm run worker` |
+| **Conversion worker** | `cd apps/conversion && npm run worker` |
+| **Compression worker** | `cd apps/compression && npm run worker` |
+| **Variants worker** | `cd apps/variants && npm run worker` |
 
 ---
 
 ### Stopping everything
 ```bash
-# Stop Docker services
 docker compose down
-
-# Ctrl+C each of the 3 terminal processes
+# Ctrl+C each terminal process
 ```
 
 ---
@@ -205,12 +292,52 @@ docker compose down
 
 | Problem | Fix |
 |---|---|
-| `npm install` fails with native build error | Make sure `@tensorflow/tfjs-node` is **not** installed — the project uses pure-WASM tfjs deliberately |
-| Port 5432 already in use | Expected — the project uses 5433 for Postgres to avoid this |
-| Port 6379 already in use | Expected — the project uses 6380 for Redis to avoid this |
-| Images stuck at `PENDING` | The worker (Step 6) is not running |
-| `face model ready` never appears | Worker is loading; WASM init takes ~8s on first run |
-| MinIO bucket not found | API auto-creates it on startup; check API logs for errors |
+| `npm install` fails with native build error | `@tensorflow/tfjs-node` must **not** be installed — the project uses pure-WASM tfjs deliberately |
+| Port 5432 / 6379 already in use | Expected — project uses 5433 / 6380 to avoid conflicts |
+| Images stuck at `PENDING` | Validation worker (Step 6) is not running |
+| Images stuck at `QUEUED` | Conversion worker (Step 7) is not running |
+| `face model ready` never appears | WASM init takes ~8s on first run — wait for it |
+| MinIO bucket not found | API auto-creates it on startup; check API logs |
+| Pipeline worker can't connect to DB | Copy `.env` from `apps/api` (Step 2) |
+
+---
+
+## Load testing
+
+```bash
+# Step 1 — download 50 portrait fixtures (~10s, one-time)
+npx tsx scripts/download-fixtures.ts
+
+# Step 2 — run concurrent upload + pipeline end-to-end test
+npx tsx scripts/load-test.ts
+```
+
+Sample output:
+```
+============================================================
+SnapGate Load Test
+API:     http://localhost:4000
+Images:  50
+============================================================
+
+Uploading 50 images concurrently…
+  50 succeeded, 0 failed
+  Upload phase: 262ms (190.8 uploads/sec)
+
+============================================================
+Results
+============================================================
+  COMPLETE (full pipeline): 3
+  REJECTED (validation)   : 47
+  FAILED (pipeline error) : 0
+
+  End-to-end latency
+    median : 2.1s
+    p95    : 4.1s
+============================================================
+```
+
+> The high rejection rate is expected — `randomuser.me` thumbnails are ~128px and fail the SIZE rule. Use full-size selfies for a realistic acceptance rate.
 
 ---
 
@@ -226,14 +353,14 @@ docker compose down
 | `FACE_MIN_AREA_RATIO` | `0.03` | Face box must fill ≥3% of image area |
 
 ### How blur detection works
-`sharp` → greyscale → resize to max 512px (normalises across resolutions) → apply 3×3 Laplacian kernel `[0,1,0; 1,-4,1; 0,1,0]` → compute variance. Low variance = uniform pixel values = blur. Threshold of 80 rejects visibly blurry photos while accepting sharp ones.
+`sharp` → greyscale → resize to max 512px → apply 3×3 Laplacian kernel → compute variance. Low variance = blur. Threshold of 80 rejects visibly blurry photos while accepting sharp ones.
 
 ### How similarity detection works
-64-bit **dHash**: greyscale → resize 9×8 → compare adjacent pixels across each row → pack to hex. Compare **Hamming distance** (XOR popcount) against all `ACCEPTED` hashes. Threshold ≤ 8 bits catches near-duplicates and slight crops/resizes of the same photo. Identical images score distance 0.
+64-bit **dHash**: greyscale → resize 9×8 → compare adjacent pixels across each row → pack to hex. Compare **Hamming distance** against all `ACCEPTED` hashes. Threshold ≤ 8 bits catches near-duplicates and slight crops/resizes of the same photo.
 
 ### How face detection works
-TinyFaceDetector (190 KB, weights vendored in `apps/api/models/`) via `@vladmandic/face-api` on a pure-WASM TensorFlow backend. Input: sharp RGB raw pixels → `tf.tensor3d`. Score threshold 0.3 (lower = more sensitive, catches distant faces). Two rules derived from one detection pass:
-- **FACE_COUNT**: 0 detections → rejected ("no face" also means "too far away for headshot use"); >1 → rejected.
+TinyFaceDetector (190 KB, weights vendored in `apps/api/models/`) via `@vladmandic/face-api` on a pure-WASM TensorFlow backend. Two rules derived from one detection pass:
+- **FACE_COUNT**: 0 or >1 detections → rejected.
 - **FACE_SIZE**: 1 detection but face box area / image area < 3% → rejected.
 
 ---
@@ -246,10 +373,45 @@ Base: `http://localhost:4000/api/v1`
 |---|---|---|
 | `POST` | `/images` | Upload image (multipart `file` field) → `202 { id, status }` |
 | `GET` | `/images` | List images (`?status=ACCEPTED\|REJECTED\|...&page=1&limit=20`) |
-| `GET` | `/images/:id` | Single image with full validation detail |
+| `GET` | `/images/:id` | Single image with full validation + pipeline detail |
 | `GET` | `/images/:id/url` | Presigned S3 URL (`?variant=original\|converted`, 5 min expiry) |
-| `DELETE` | `/images/:id` | Delete row + S3 objects |
+| `GET` | `/images/:id/variants` | All 3 pipeline variants with presigned URLs |
+| `DELETE` | `/images/:id` | Delete DB row + ALL S3 objects (original, converted, master, compressed, all variants) |
 | `GET` | `/health` | `{ ok: true }` |
+
+**`GET /images/:id/variants` response:**
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "...",
+      "imageId": "...",
+      "variantType": "THUMBNAIL",
+      "width": 150, "height": 150,
+      "sizeBytes": 4490,
+      "compressionRatio": 4.2,
+      "format": "image/jpeg",
+      "url": "https://...(presigned, 5min)...",
+      "createdAt": "2026-06-21T..."
+    },
+    { "variantType": "WEB",  "width": 800, ... },
+    { "variantType": "FULL", "width": ..., ... }
+  ]
+}
+```
+
+**Image `processingStatus` field** (on `GET /images/:id` and `GET /images`):
+
+| Value | Meaning |
+|---|---|
+| `null` | Not yet queued for pipeline (pre-pipeline images) |
+| `QUEUED` | Accepted, waiting for conversion worker |
+| `CONVERTING` | Conversion worker is running |
+| `COMPRESSING` | Compression worker is running |
+| `GENERATING_VARIANTS` | Variants worker is running |
+| `COMPLETE` | All 3 variants ready, pipeline done |
+| `FAILED` | Worker hit an unrecoverable error (see `processingError`) |
 
 **Response envelope:**
 ```json
@@ -261,49 +423,62 @@ Base: `http://localhost:4000/api/v1`
 
 ---
 
+## Shared constants (`@snapgate/shared`)
+
+All status strings are defined once in `packages/shared/src/constants/image-status.ts` and imported everywhere — no hardcoded strings in UI or worker code:
+
+```ts
+import { IMAGE_STATUS, PROCESSING_STATUS, VARIANT_TYPE } from '@snapgate/shared'
+
+IMAGE_STATUS.ACCEPTED          // 'ACCEPTED'
+PROCESSING_STATUS.COMPLETE     // 'COMPLETE'
+VARIANT_TYPE.THUMBNAIL         // 'THUMBNAIL'
+```
+
+---
+
 ## Security
 
 - Magic-byte validation on every upload (never trust client Content-Type)
 - Multer memory-only storage (25 MB limit, 1 file max) — nothing untrusted touches disk
-- UUID-only S3 keys (`originals/<uuid>.jpg`) — zero path traversal surface
-- Private S3 bucket; all image serving via short-lived presigned URLs
+- UUID-only S3 keys — zero path traversal surface
+- Private S3 bucket; all image serving via short-lived presigned URLs (300s)
 - Zod schema validation on all query params and route params
-- Graceful per-rule error isolation (D5): a crashing analyser marks `NEEDS_REVIEW`, never crashes the worker
+- Graceful per-rule error isolation: a crashing analyser marks `NEEDS_REVIEW`, never crashes the worker
+- Cascade delete removes ALL S3 objects (original + converted + master + compressed + all variants) atomically
 
 ---
 
 ## Production & scale roadmap
 
-This small project is the visible tip of a production system. Here is what an Aragon-scale deployment looks like and how the current architecture maps to it:
-
 ### Similarity at scale
 **Now:** brute-force Hamming distance across all `ACCEPTED` hashes (O(n), fine for thousands).
-**At 10M+ photos:** multi-index/band hashing — split the 64-bit dHash into 4×16-bit bands with B-tree indexes. Any two hashes within Hamming distance 8 share ≥1 band → query only rows with a matching band, then compute full distance on the candidate set. Alternatively: store hashes as `bit(64)` in Postgres and use the `pgvector` extension (Hamming metric) for indexed ANN search.
+**At 10M+ photos:** multi-index/band hashing or `pgvector` (Hamming metric) for indexed ANN search.
 
 ### Throughput
-**Now:** single BullMQ worker process, concurrency 2.
-**At scale:** N stateless worker containers all pointing at the same Redis queue. BullMQ handles work distribution automatically. Add `concurrency` + rate-limiting per worker. Dead-letter queue + Slack alert on repeated failures. Each job is already idempotent (job id = image id).
+**Now:** 4 independent worker processes, each with auto-detected CPU concurrency.
+**At scale:** N stateless worker containers per stage, all pointing at the same Redis queues. BullMQ distributes work automatically. Each job is already idempotent (`jobId = "<stage>-<imageId>"`).
 
 ### Storage / CDN
-**Now:** MinIO on a single Docker volume.
-**Production:** AWS S3 + CloudFront CDN for thumbnails. S3 lifecycle policies to move old originals to Glacier. Server-side encryption (SSE-S3 or SSE-KMS).
+**Now:** MinIO on a single Docker volume. S3 key layout (`originals/`, `masters/`, `compressed/`, `variants/`) is CDN-ready.
+**Production:** AWS S3 + CloudFront CDN for variants. S3 lifecycle to move originals to Glacier after pipeline completion.
 
 ### Real-time updates
-**Now:** frontend polls every 1.5s.
-**Production:** Socket.IO or SSE push from the worker on job completion (the `travel` reference project already uses Socket.IO for this pattern).
+**Now:** frontend polls every 1.5s and shows live pipeline stage labels.
+**Production:** Socket.IO or SSE push from each worker on job completion.
 
 ### Quality models
-**Now:** TinyFaceDetector (fast, 190 KB, good for common cases).
-**Production:** plug in AWS Rekognition behind the same rule interface (`checkFace(buffer)`). Zero code changes outside `face-detect.ts`. Enables per-tenant confidence thresholds, landmark detection, expression analysis, and an ML feedback loop on accept/reject decisions.
+**Now:** TinyFaceDetector (190 KB, vendored weights).
+**Production:** AWS Rekognition behind the same `checkFace(buffer)` interface — zero changes outside `face-detect.ts`.
 
 ### Hardening
 - Auth + per-user image namespaces in S3
 - Virus scanning (ClamAV sidecar or S3 event → Lambda)
-- Structured logging (pino + correlation IDs, as in the `travel` reference)
+- Structured logging (pino + correlation IDs)
 - Prometheus metrics on queue depth, processing latency, rejection rate per rule
-- Audit trail table (immutable, append-only) for compliance
+- Audit trail table for compliance
 
-**The rule interface, the queue shape, and the DB schema are already designed so every one of these is an additive change — not a rewrite.**
+**The rule interface, queue shape, DB schema, and S3 key layout are all designed so every production upgrade is additive — not a rewrite.**
 
 ---
 
@@ -313,35 +488,35 @@ This small project is the visible tip of a production system. Here is what an Ar
 |---|---|
 | Frontend | Vite 5, React 18, TypeScript, Tailwind CSS 3 |
 | Backend | Node 22, Express 4, TypeScript |
-| ORM | Prisma 5 + PostgreSQL 14 |
-| Queue | BullMQ 5 + Redis 7 |
+| ORM / DB | Prisma 5 + PostgreSQL 14 |
+| Queue | BullMQ 5 + Redis 7 (4 queues, 4 workers) |
 | Storage | MinIO (AWS SDK v3, S3-compatible) |
-| Face detection | @vladmandic/face-api + @tensorflow/tfjs-backend-wasm |
-| Image processing | sharp 0.33 |
+| Image processing | sharp 0.33 (conversion, compression, variant resizing) |
 | HEIC conversion | heic-convert (pure WASM) |
-| Shared types | Zod 3 |
+| Face detection | @vladmandic/face-api + @tensorflow/tfjs-backend-wasm |
+| Shared DB client | `@snapgate/db` (Prisma singleton, shared by all workers) |
+| Shared types | `@snapgate/shared` (Zod schemas, TypeScript types, constants) |
 | Monorepo | npm workspaces + Turborepo 2 |
 
 ---
 
-## Conventions from reference project (`travel`)
+## Conventions
 
-Adapted from a production monorepo. What we kept and why:
-
-**Kept:**
+**Kept from reference project:**
 - npm workspaces + Turborepo, strict TypeScript, shared ESLint/Prettier
 - `packages/shared` with Zod validators + canonical API response types
-- Zod-validated `config/env.ts` (fail-fast on startup)
-- `AppError` hierarchy + global `errorHandler` → never leaks internals
+- Zod-validated `config/env.ts` per worker (fail-fast on startup)
+- `AppError` hierarchy + global `errorHandler`
 - `asyncHandler` + `validate()` middleware
-- Controller → Service layering, `/api/v1` versioning, kebab-case naming
+- Controller → Service layering, `/api/v1` versioning
 
-**Deliberately dropped (with rationale):**
-- Repository layer — adds a layer of indirection; Prisma calls live directly in services for a 2h challenge
-- Manual DI container (`dependencies.ts`) — valuable for testability at scale, not worth the boilerplate here
-- Soft-delete Prisma `$extends` — images are truly deleted, no audit requirement
-- pino structured logging — `console.warn/error` is sufficient for a demo; pino is the production swap
-- Rate-limiting tiers — not needed without auth
+**Added for the pipeline extension:**
+- `packages/db` — single Prisma schema + client shared across all 4 workers (prevents schema drift)
+- All status strings centralised in `@snapgate/shared` constants (no hardcoded strings anywhere)
+- `jobId`-based BullMQ deduplication for idempotent pipeline stages
+- `processingStatus` state machine tracked in DB and surfaced in UI
 
-**Swapped:**
-- `travel`'s in-process `setInterval` crons → BullMQ + Redis worker (more appropriate for bulk image processing)
+**Deliberately dropped:**
+- Repository layer — Prisma calls live directly in services
+- Manual DI container — not worth the boilerplate for a showcase
+- pino structured logging — `console.*` sufficient for demo; pino is the production swap
