@@ -1,22 +1,33 @@
-// BullMQ queue for async image validation.
-// Upload endpoints enqueue a job and return 202 immediately.
-// The validation worker picks up jobs and processes them off the request thread.
+// BullMQ queues for the full image processing pipeline.
+// Each queue is consumed by a stateless worker process — scale by running N copies.
 import { Queue } from 'bullmq'
 import { env } from '../config/env'
 
-export const VALIDATION_QUEUE = 'image-validation'
+const connection = { url: env.REDIS_URL }
 
-export interface ValidationJobData {
-  imageId: string
+const defaultJobOptions = {
+  attempts: 3,
+  backoff: { type: 'exponential' as const, delay: 2000 },
+  removeOnComplete: { count: 100 },
+  removeOnFail: { count: 50 },
 }
 
-export const validationQueue = new Queue<ValidationJobData>(VALIDATION_QUEUE, {
-  // URL string avoids ioredis version conflicts between top-level ioredis and BullMQ's bundled one
-  connection: { url: env.REDIS_URL },
-  defaultJobOptions: {
-    attempts: 3,                              // retry up to 3 times on failure
-    backoff: { type: 'exponential', delay: 2000 },
-    removeOnComplete: { count: 100 },         // keep last 100 completed jobs for debugging
-    removeOnFail: { count: 50 },
-  },
-})
+// ── Validation ──────────────────────────────────────────────────────────────
+export const VALIDATION_QUEUE = 'image-validation'
+export interface ValidationJobData { imageId: string }
+export const validationQueue = new Queue<ValidationJobData>(VALIDATION_QUEUE, { connection, defaultJobOptions })
+
+// ── Conversion (EXIF strip + sRGB normalise + q92 master JPEG) ───────────────
+export const CONVERSION_QUEUE = 'image-conversion'
+export interface ConversionJobData { imageId: string }
+export const conversionQueue = new Queue<ConversionJobData>(CONVERSION_QUEUE, { connection, defaultJobOptions })
+
+// ── Compression (q85 + mozjpeg production JPEG) ──────────────────────────────
+export const COMPRESSION_QUEUE = 'image-compression'
+export interface CompressionJobData { imageId: string }
+export const compressionQueue = new Queue<CompressionJobData>(COMPRESSION_QUEUE, { connection, defaultJobOptions })
+
+// ── Variants (thumbnail / web / full) ───────────────────────────────────────
+export const VARIANTS_QUEUE = 'image-variants'
+export interface VariantsJobData { imageId: string }
+export const variantsQueue = new Queue<VariantsJobData>(VARIANTS_QUEUE, { connection, defaultJobOptions })
