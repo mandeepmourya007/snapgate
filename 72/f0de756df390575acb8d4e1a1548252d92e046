@@ -1,0 +1,23 @@
+apps/compression/src/worker.ts
+  s_c2af2b91add041::t_a9c544f952b06b 24,70
+apps/conversion/src/worker.ts
+  s_c2af2b91add041::t_ef333647234f3e 24,66
+apps/variants/src/worker.ts
+  s_c2af2b91add041::t_fb9ab8d165532e 24,68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.9",
+  "base_commit_sha": "72f0de756df390575acb8d4e1a1548252d92e046",
+  "prompts": {},
+  "sessions": {
+    "s_c2af2b91add041": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "2fc3c82b-1866-4cb4-8569-1a3cc79b9e07",
+        "model": "Claude Sonnet 4.6 Thinking"
+      },
+      "human_author": "Mandeep Mourya <mandeepmourya007@gmail.com>"
+    }
+  }
+}
