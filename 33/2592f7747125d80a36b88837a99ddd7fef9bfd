@@ -1,0 +1,25 @@
+apps/api/src/lib/prisma.ts
+  s_c2af2b91add041::t_314f7a6f7956b5 1-4
+apps/api/src/services/image.service.ts
+  s_c2af2b91add041::t_62ce1ea8fd764d 118-120,123-135,139-160
+apps/api/src/routes/images.routes.ts
+  s_c2af2b91add041::t_d090c09abcff0f 21,29-33
+apps/api/src/controllers/images.controller.ts
+  s_c2af2b91add041::t_cbc409215433f5 49-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.9",
+  "base_commit_sha": "332592f7747125d80a36b88837a99ddd7fef9bfd",
+  "prompts": {},
+  "sessions": {
+    "s_c2af2b91add041": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "2fc3c82b-1866-4cb4-8569-1a3cc79b9e07",
+        "model": "Claude Sonnet 4.6 Thinking"
+      },
+      "human_author": "Mandeep Mourya <mandeepmourya007@gmail.com>"
+    }
+  }
+}
