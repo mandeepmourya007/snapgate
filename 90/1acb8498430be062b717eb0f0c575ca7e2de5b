@@ -1,0 +1,26 @@
+apps/compression/.env.example
+  s_c2af2b91add041::t_0a960c76708d9e 1-15
+apps/compression/tsconfig.json
+  s_c2af2b91add041::t_0084c8785d51a7 1-12
+apps/compression/package.json
+  s_c2af2b91add041::t_909fc54f23ee79 1-23
+apps/compression/src/worker.ts
+  s_c2af2b91add041::t_4bce47efe1a702 1-5,7-39,46-93,95-121,123-134
+  s_c2af2b91add041::t_9d5c23d5c36f45 6,40-45,94,122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.9",
+  "base_commit_sha": "901acb8498430be062b717eb0f0c575ca7e2de5b",
+  "prompts": {},
+  "sessions": {
+    "s_c2af2b91add041": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "2fc3c82b-1866-4cb4-8569-1a3cc79b9e07",
+        "model": "Claude Sonnet 4.6 Thinking"
+      },
+      "human_author": "Mandeep Mourya <mandeepmourya007@gmail.com>"
+    }
+  }
+}
