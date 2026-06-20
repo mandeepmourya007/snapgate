@@ -1,0 +1,21 @@
+apps/api/prisma/schema.prisma
+  s_c2af2b91add041::t_e6f6089cff4c2f 18-32,34,36,41,43,45-56,60-77
+apps/api/prisma/migrations/20260620194323_add_processing_pipeline/migration.sql
+  s_c2af2b91add041::t_18f56d31a558d8 1-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.9",
+  "base_commit_sha": "62daa3790b7793c8404ce8831aa85199fc213a42",
+  "prompts": {},
+  "sessions": {
+    "s_c2af2b91add041": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "2fc3c82b-1866-4cb4-8569-1a3cc79b9e07",
+        "model": "Claude Sonnet 4.6 Thinking"
+      },
+      "human_author": "Mandeep Mourya <mandeepmourya007@gmail.com>"
+    }
+  }
+}
