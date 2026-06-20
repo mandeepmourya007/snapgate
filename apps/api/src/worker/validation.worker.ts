@@ -1,12 +1,12 @@
 import '../config/env'
 import { Worker } from 'bullmq'
-import { Prisma } from '@prisma/client'
+import { Prisma } from '@snapgate/db'
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { Readable } from 'stream'
 import { env } from '../config/env'
 import { prisma } from '../lib/prisma'
 import { s3 } from '../lib/s3'
-import { VALIDATION_QUEUE, type ValidationJobData } from '../lib/queue'
+import { VALIDATION_QUEUE, type ValidationJobData, conversionQueue } from '../lib/queue'
 import { validateImage } from '../validation'
 import { isHeic, convertHeicToJpeg } from '../validation/helpers/heic'
 import { ensureFaceModel } from '../validation/helpers/face-detect'
@@ -79,10 +79,18 @@ async function processJob(imageId: string) {
       rejectionReasons: result.rejectionReasons.length > 0
         ? (result.rejectionReasons as unknown as Prisma.InputJsonValue)
         : Prisma.DbNull,
+      ...(status === 'ACCEPTED' ? { processingStatus: 'QUEUED' } : {}),
     },
   })
 
-  console.log(`[worker] ${imageId} → ${status}${result.rejectionReasons.length > 0 ? ` (${result.rejectionReasons.map(r => r.rule).join(', ')})` : ''}`)
+  // Enqueue AFTER the DB write (processingStatus=QUEUED is visible first).
+  // jobId deduplicates retries — safe to call multiple times.
+  if (status === 'ACCEPTED') {
+    await conversionQueue.add('convert', { imageId }, { jobId: `convert-${imageId}` })
+    console.log(`[worker] ${imageId} → ${status} — queued for processing pipeline`)
+  } else {
+    console.log(`[worker] ${imageId} → ${status}${result.rejectionReasons.length > 0 ? ` (${result.rejectionReasons.map(r => r.rule).join(', ')})` : ''}`)
+  }
 }
 
 async function main() {
@@ -101,8 +109,15 @@ async function main() {
     },
   )
 
-  worker.on('failed', (job, err) => {
+  worker.on('failed', async (job, err) => {
     console.error(`[worker] job ${job?.id} failed:`, err.message)
+    const imageId = job?.data?.imageId
+    if (imageId) {
+      await prisma.image.update({
+        where: { id: imageId },
+        data: { status: 'NEEDS_REVIEW' },
+      }).catch(() => { /* ignore — image may have been deleted */ })
+    }
   })
 
   console.log('[worker] snapgate validation worker running')
