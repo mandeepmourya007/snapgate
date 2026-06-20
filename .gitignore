@@ -17,3 +17,7 @@ samples/*.heic
 
 # Local test photos — not committed
 test_photo/
+
+# Load test fixture portraits (downloaded by scripts/download-fixtures.ts)
+samples/fixtures/*.jpg
+samples/fixtures/*.jpeg
