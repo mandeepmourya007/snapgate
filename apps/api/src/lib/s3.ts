@@ -44,13 +44,20 @@ export async function ensureBucket(): Promise<void> {
   }
 }
 
-// Deletes multiple S3 objects in a single API call (used when deleting an image record)
+// Deletes multiple S3 objects in a single API call (used when deleting an image record).
+// S3 returns HTTP 200 even when individual objects fail — we check the per-object
+// Errors array and throw if any key could not be deleted.
+// Note: missing keys are silently treated as success by S3/MinIO (idempotent).
 export async function deleteS3Objects(keys: string[]): Promise<void> {
   if (keys.length === 0) return
-  await s3.send(
+  const result = await s3.send(
     new DeleteObjectsCommand({
       Bucket: env.S3_BUCKET_NAME,
       Delete: { Objects: keys.map((Key) => ({ Key })) },
     }),
   )
+  if (result.Errors && result.Errors.length > 0) {
+    const failed = result.Errors.map((e) => `${e.Key}: ${e.Message}`).join(', ')
+    throw new Error(`S3 DeleteObjects partially failed: ${failed}`)
+  }
 }
