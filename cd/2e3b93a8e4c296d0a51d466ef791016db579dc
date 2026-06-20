@@ -1,0 +1,25 @@
+apps/variants/src/worker.ts
+  s_c2af2b91add041::t_845a6b931e7dd7 1-154
+apps/variants/package.json
+  s_c2af2b91add041::t_c3a04f4d0a1fa3 1-23
+apps/variants/tsconfig.json
+  s_c2af2b91add041::t_aed0286cdd3144 1-12
+apps/variants/.env.example
+  s_c2af2b91add041::t_0da8d45cbdac1f 1-15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.9",
+  "base_commit_sha": "cd2e3b93a8e4c296d0a51d466ef791016db579dc",
+  "prompts": {},
+  "sessions": {
+    "s_c2af2b91add041": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "2fc3c82b-1866-4cb4-8569-1a3cc79b9e07",
+        "model": "Claude Sonnet 4.6 Thinking"
+      },
+      "human_author": "Mandeep Mourya <mandeepmourya007@gmail.com>"
+    }
+  }
+}
