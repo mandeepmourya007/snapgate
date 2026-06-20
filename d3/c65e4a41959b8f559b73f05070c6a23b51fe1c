@@ -1,0 +1,27 @@
+apps/web/src/App.tsx
+  s_c2af2b91add041::t_029cf821ab53a5 39
+  s_c2af2b91add041::t_7718af066a3bbc 106-125
+  s_c2af2b91add041::t_eff3ffd5e4781e 47-48,133,144-157,163,165
+apps/web/src/hooks/use-images.ts
+  s_c2af2b91add041::t_f3f739522fc270 6,12-16,42-45,49-51,56,59
+  s_c2af2b91add041::t_8d3da5efb3930d 10,41,46-48,52-55,57,61
+  s_c2af2b91add041::t_5418148ba1180e 1
+  s_c2af2b91add041::t_9cd995d3da65d3 11
+  s_c2af2b91add041::t_cf7c0d7fba28fa 8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.9",
+  "base_commit_sha": "d3c65e4a41959b8f559b73f05070c6a23b51fe1c",
+  "prompts": {},
+  "sessions": {
+    "s_c2af2b91add041": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "2fc3c82b-1866-4cb4-8569-1a3cc79b9e07",
+        "model": "Claude Sonnet 4.6 Thinking"
+      },
+      "human_author": "Mandeep Mourya <mandeepmourya007@gmail.com>"
+    }
+  }
+}
