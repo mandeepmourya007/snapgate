@@ -36,7 +36,7 @@ function Accordion({ title, icon, defaultOpen = false, children }: {
 }
 
 export default function App() {
-  const { accepted, rejected, processing, needsReview, refresh } = useImages()
+  const { accepted, pipelineProcessing, rejected, processing, needsReview, loading, error, refresh } = useImages()
   const [toast, setToast] = useState<string | null>(null)
 
   const { enqueue, queue, isUploading, globalError, clearError } = useUpload(() => {
@@ -44,8 +44,8 @@ export default function App() {
   })
 
   const inFlight = [...processing, ...needsReview]
-  const allProcessed = [...accepted, ...rejected]
-  const showVerifying = isUploading || inFlight.length > 0
+  const allProcessed = [...accepted, ...pipelineProcessing, ...rejected]
+  const showVerifying = isUploading || inFlight.length > 0 || pipelineProcessing.length > 0
 
   // Show success toast once per upload batch — only when all queued jobs finished AND at least one was accepted
   const allQueueDone = queue.length > 0 && queue.every((q) => q.status === 'done' || q.status === 'error')
@@ -103,6 +103,26 @@ export default function App() {
         </div>
 
         <div className="flex-1 px-8 py-6 flex flex-col gap-6">
+          {/* API error banner */}
+          {error && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-5 py-3 text-sm text-red-700 flex items-center gap-2">
+              <span className="text-red-500 font-bold">⚠</span>
+              {error} — make sure the API is running on port 4000.
+              <button onClick={refresh} className="ml-auto text-red-600 underline hover:text-red-800">Retry</button>
+            </div>
+          )}
+
+          {/* Initial loading skeleton */}
+          {loading && !error && (
+            <div className="flex items-center justify-center py-16 text-gray-400 text-sm gap-2">
+              <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24" fill="none">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+              </svg>
+              Loading images…
+            </div>
+          )}
+
           {/* Verifying banner */}
           {showVerifying && (
             <div className="rounded-xl border border-blue-100 bg-blue-50 px-5 py-3 text-sm text-blue-700 animate-fade-in">
@@ -110,11 +130,25 @@ export default function App() {
             </div>
           )}
 
-          {/* Processing grid */}
+          {/* Validation-phase processing grid */}
           {inFlight.length > 0 && (
             <div>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                 {inFlight.map((img) => (
+                  <ImageCard key={img.id} image={img} onDeleted={refresh} />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Pipeline-phase processing grid — ACCEPTED but variants still being generated */}
+          {pipelineProcessing.length > 0 && (
+            <div>
+              <p className="text-xs font-medium text-blue-600 mb-2 uppercase tracking-wide">
+                ⚙ Generating variants ({pipelineProcessing.length})
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                {pipelineProcessing.map((img) => (
                   <ImageCard key={img.id} image={img} onDeleted={refresh} />
                 ))}
               </div>
@@ -126,9 +160,9 @@ export default function App() {
             <>
               {/* Accepted section */}
               {accepted.length > 0 && (
-                <Accordion title="Accepted Photos" icon="check" defaultOpen>
+                <Accordion title={`Accepted Photos (${accepted.length})`} icon="check" defaultOpen>
                   <p className="mb-4 text-gray-500">
-                    These images passed our scoring test and will all be used to generate your AI photos.
+                    These images passed our scoring test and variants have been generated. Ready for AI processing.
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                     {accepted.map((img) => (
