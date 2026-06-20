@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { IMAGE_STATUS } from '../constants/image-status'
+import { IMAGE_STATUS, VARIANT_TYPE } from '../constants/image-status'
 
 export const imageIdParamSchema = z.object({
   id: z.string().uuid('Invalid image ID'),
@@ -15,6 +15,16 @@ export const presignedUrlQuerySchema = z.object({
   variant: z.enum(['original', 'converted']).default('original'),
 })
 
+
+export const variantTypeQuerySchema = z.object({
+  type: z.enum([
+    VARIANT_TYPE.THUMBNAIL,
+    VARIANT_TYPE.WEB,
+    VARIANT_TYPE.FULL,
+  ] as const).optional(),
+})
+
 export type ImageIdParam = z.infer<typeof imageIdParamSchema>
 export type ListImagesQuery = z.infer<typeof listImagesQuerySchema>
 export type PresignedUrlQuery = z.infer<typeof presignedUrlQuerySchema>
+export type VariantTypeQuery = z.infer<typeof variantTypeQuerySchema>

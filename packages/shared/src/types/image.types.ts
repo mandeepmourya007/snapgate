@@ -3,6 +3,33 @@
 // All possible lifecycle states of an image
 export type ImageStatus = 'PENDING' | 'PROCESSING' | 'ACCEPTED' | 'REJECTED' | 'NEEDS_REVIEW'
 
+// Pipeline processing stages — only populated on ACCEPTED images
+export type ProcessingStatus =
+  | 'QUEUED'
+  | 'CONVERTING'
+  | 'COMPRESSING'
+  | 'GENERATING_VARIANTS'
+  | 'COMPLETE'
+  | 'FAILED'
+
+// Size variant produced by the variants worker
+export type VariantType = 'THUMBNAIL' | 'WEB' | 'FULL'
+
+// A single generated variant returned by GET /images/:id/variants
+export interface ImageVariantDto {
+  id: string
+  imageId: string
+  variantType: VariantType
+  s3Key: string
+  format: string        // "image/jpeg"
+  width: number
+  height: number
+  sizeBytes: number
+  compressionRatio: number
+  createdAt: string
+  url: string           // presigned S3 URL (5 min TTL), added by the API
+}
+
 // The validation rule that caused a rejection
 export type ValidationRule =
   | 'SIZE'           // file too small or resolution too low
@@ -36,6 +63,12 @@ export interface ImageDto {
   blurScore: number | null        // variance-of-Laplacian; higher = sharper
   status: ImageStatus
   rejectionReasons: RejectionReason[] | null
+  // Pipeline fields — only populated on ACCEPTED images
+  processingStatus: ProcessingStatus | null
+  processingError: string | null
+  s3KeyMaster: string | null      // EXIF-stripped canonical master JPEG
+  s3KeyCompressed: string | null  // q85 production JPEG
+  compressionRatio: number | null // masterSize / compressedSize
   createdAt: string
   updatedAt: string
 }
