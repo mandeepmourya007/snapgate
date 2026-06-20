@@ -1,7 +1,7 @@
 // Typed API calls for the images resource.
 // All functions return the unwrapped data payload — callers never see the envelope.
 import { apiClient } from './client'
-import type { ImageDto, UploadResponseDto, ApiSuccess } from '@snapgate/shared'
+import type { ImageDto, ImageVariantDto, UploadResponseDto, ApiSuccess } from '@snapgate/shared'
 
 // Uploads a single image and returns { id, status: 'PENDING' }
 // Validation happens asynchronously — poll getImageById for the final result
@@ -30,4 +30,10 @@ export async function getPresignedUrl(
 // Deletes an image record and its associated S3 files
 export async function deleteImage(id: string): Promise<void> {
   await apiClient.delete(`/images/${id}`)
+}
+
+// Returns all pipeline variants (THUMBNAIL, WEB, FULL) with presigned S3 URLs
+export async function getVariants(id: string): Promise<ImageVariantDto[]> {
+  const res = await apiClient.get<ApiSuccess<ImageVariantDto[]>>(`/images/${id}/variants`)
+  return res.data.data
 }
