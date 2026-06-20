@@ -115,10 +115,47 @@ export async function getPresignedUrl(id: string, variant: 'original' | 'convert
   return { url, expiresIn: 300 }
 }
 
-// Deletes the DB record and all S3 objects (original + HEIC-converted version if present)
+// Deletes the DB record and ALL associated S3 objects:
+// original, HEIC-converted, master JPEG, compressed JPEG, and all variants.
+// Prisma onDelete: Cascade handles ImageVariant rows automatically.
 export async function deleteImage(id: string) {
   const image = await getImageById(id)
-  const keysToDelete = [image.s3KeyOriginal, image.s3KeyConverted].filter(Boolean) as string[]
+
+  // Collect variant S3 keys before deleting (Prisma cascade removes rows, not S3 objects)
+  const variants = await prisma.imageVariant.findMany({ where: { imageId: id }, select: { s3Key: true } })
+  const variantKeys = variants.map((v) => v.s3Key)
+
+  const keysToDelete = [
+    image.s3KeyOriginal,
+    image.s3KeyConverted,
+    image.s3KeyMaster,
+    image.s3KeyCompressed,
+    ...variantKeys,
+  ].filter(Boolean) as string[]
+
   await deleteS3Objects(keysToDelete)
   await prisma.image.delete({ where: { id } })
+}
+
+// Returns all generated variants for an image, each with a short-lived presigned URL.
+export async function getImageVariants(id: string) {
+  await getImageById(id) // throws 404 if image not found
+
+  const variants = await prisma.imageVariant.findMany({
+    where: { imageId: id },
+    orderBy: { variantType: 'asc' },
+  })
+
+  const withUrls = await Promise.all(
+    variants.map(async (v) => {
+      const url = await getSignedUrl(
+        s3,
+        new GetObjectCommand({ Bucket: env.S3_BUCKET_NAME, Key: v.s3Key }),
+        { expiresIn: 300 },
+      )
+      return { ...v, url, createdAt: v.createdAt.toISOString() }
+    }),
+  )
+
+  return withUrls
 }

@@ -46,3 +46,10 @@ export const deleteImage = asyncHandler(async (req: Request, res: Response) => {
   await imageService.deleteImage(id)
   res.status(204).send()
 })
+
+// GET /images/:id/variants — returns all pipeline-generated variants with presigned URLs
+export const getVariants = asyncHandler(async (req: Request, res: Response) => {
+  const { id } = req.params as unknown as ImageIdParam
+  const variants = await imageService.getImageVariants(id)
+  res.json({ success: true, data: variants })
+})
