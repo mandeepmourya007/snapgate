@@ -1,0 +1,19 @@
+WALKTHROUGH.md
+  s_c2af2b91add041::t_e36eb159b4fab5 1-176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.9",
+  "base_commit_sha": "5e48e683ab1d6cb57b5070ca1d66e527d9b546c6",
+  "prompts": {},
+  "sessions": {
+    "s_c2af2b91add041": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "2fc3c82b-1866-4cb4-8569-1a3cc79b9e07",
+        "model": "Claude Sonnet 4.6 Thinking"
+      },
+      "human_author": "Mandeep Mourya <mandeepmourya007@gmail.com>"
+    }
+  }
+}
